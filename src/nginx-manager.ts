@@ -3,10 +3,24 @@ import { existsSync } from 'fs'
 import { exec } from 'child_process'
 import { promisify } from 'util'
 import path from 'node:path'
+import { isIP } from 'node:net'
 import { renderPending, renderActive } from '../nginx-template'
 import { config, log } from './config'
 
 const execAsync = promisify(exec)
+
+// Each whitelist entry is written verbatim into `allow <entry>;` in an nginx
+// config, so it must be a plain IP or CIDR — otherwise an attacker-controlled
+// string could inject arbitrary nginx directives.
+function isValidIpOrCidr(entry: string): boolean {
+    const [addr, prefix] = entry.split('/')
+    const family = isIP(addr)
+    if (family === 0) return false
+    if (prefix === undefined) return true
+    if (!/^\d{1,3}$/.test(prefix)) return false
+    const bits = Number(prefix)
+    return family === 4 ? bits <= 32 : bits <= 128
+}
 
 export async function writeNginxConfig(domain: string, mode: 'pending' | 'active'): Promise<void> {
     if (config.sandboxMode) {
@@ -42,6 +56,11 @@ export function nginxConfigExists(domain: string): boolean {
 }
 
 export async function writeIpWhitelistConfig(enabled: boolean, whitelist: string[]): Promise<void> {
+    const invalid = whitelist.filter(ip => !isValidIpOrCidr(ip))
+    if (invalid.length > 0) {
+        throw new Error(`Invalid IP whitelist entries: ${invalid.join(', ')}`)
+    }
+
     if (config.sandboxMode) {
         log(`[SANDBOX] would write IP whitelist config (enabled=${enabled}, ${whitelist.length} entries)`)
         return

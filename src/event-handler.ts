@@ -3,10 +3,25 @@ import { fetchCertBundle, writeCerts, removeCerts } from './cert-manager'
 import { writeNginxConfig, removeNginxConfig, reloadNginx, nginxConfigExists, writeIpWhitelistConfig } from './nginx-manager'
 import { log } from './config'
 
+// Single DNS label, dot-separated, 1-63 chars per label, no leading/trailing hyphen.
+// Rejects anything containing path separators, whitespace, or nginx-config
+// metacharacters (';', '{', '}', etc.), which otherwise flow unvalidated into
+// filesystem paths (cert-manager, nginx-manager) and the nginx config template.
+const DOMAIN_RE = /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.(?!-)[A-Za-z0-9-]{1,63}(?<!-))+$/
+
+function assertValidDomain(domain: string): void {
+    if (typeof domain !== 'string' || !DOMAIN_RE.test(domain)) {
+        throw new Error(`Invalid domain: ${JSON.stringify(domain)}`)
+    }
+}
+
 export async function handleEvent(event: AgentEvent): Promise<void> {
     const context = 'domain' in event ? event.domain : event.event
     log(`${event.event} ${context}`)
-    log(`Event received: ${JSON.stringify(event)}`)
+
+    if ('domain' in event) {
+        assertValidDomain(event.domain)
+    }
 
     switch (event.event) {
         case 'cert.issued':
